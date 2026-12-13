@@ -1293,7 +1293,11 @@ fn draw_slides(app: &mut App, play: &mut Play, ctx: &egui::Context, painter: &eg
             }
             let t = play.anim_time(*start);
             let sizes: HashMap<ObjId, egui::Vec2> = scene.drawables.iter().map(|d| (d.id, egui::vec2(d.geom.w, d.geom.h))).collect();
-            let mut video = |id: ObjId| frames.get(&id).map(|t| (*t, sizes.get(&id).copied().unwrap_or_default()));
+            let mut video = |id: ObjId| {
+                frames.get(&id).map(|(texture, _)| {
+                    (*texture, sizes.get(&id).copied().unwrap_or_default())
+                })
+            };
             g.draw(painter, &map, t, &mut video);
         }
         Some((Anim::Trans(tr), start)) => {
