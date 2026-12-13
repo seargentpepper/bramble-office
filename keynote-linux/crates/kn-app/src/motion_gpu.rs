@@ -199,6 +199,7 @@ pub fn should_use_gpu(setting_enabled: bool, is_lite: bool, pipeline_ready: bool
     setting_enabled && !is_lite && pipeline_ready
 }
 
+#[allow(dead_code)]
 pub fn gpu_dispatch_count() -> u64 {
     GPU_DISPATCH_COUNT.load(Ordering::Relaxed)
 }

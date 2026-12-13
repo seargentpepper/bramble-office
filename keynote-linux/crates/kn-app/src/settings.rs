@@ -365,8 +365,9 @@ pub fn classify_gpu_profile(gpu: Option<&kn_ui::gpu::GpuRuntimeInfo>, media: Opt
     }
     let name = g.adapter_name.to_lowercase();
     if name.contains("nvidia") || name.contains("rtx") || name.contains("gtx") {
-        let has_av1 = media.is_some_and(|m| m.has_av1_nvenc);
-        if has_av1 {
+        if media.is_none_or(|m| m.ffmpeg_path.is_none()) {
+            format!("Dedicated NVIDIA GPU (FFmpeg not found — video codecs not probed) — {}", g.adapter_name)
+        } else if media.is_some_and(|m| m.has_av1_nvenc) {
             format!("Dedicated NVIDIA GPU (AV1, H.265 & H.264 hardware video) — {}", g.adapter_name)
         } else {
             format!("Dedicated NVIDIA GPU (H.265 & H.264 hardware video; no AV1 encode) — {}", g.adapter_name)
@@ -410,7 +411,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
         tab = 0;
     }
     // (always inside the window, scrolling when taller: small windows and phones)
-    kn_ui::fitted_window(ctx, "Settings", &mut open, 560.0, |ui| {
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 620.0, |ui| {
         // Keynote's settings toolbar: General, Slideshow, Rulers, Remotes, Shortcuts, Sync, Performance & GPU
         ui.horizontal_wrapped(|ui| {
             for (i, name) in tabs.iter().enumerate() {
@@ -550,15 +551,19 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                         ui.label(RichText::new(format!("Active engine: {} ({})", g.backend, human_device_type(&g.device_type))).small());
                     }
                     let bg_mode = if crate::motion_gpu::is_ready() && s.gpu_motion_bg && !kn_ui::lite::on() {
-                        format!("GPU WGSL active ({} frames)", crate::motion_gpu::gpu_dispatch_count())
+                        "GPU WGSL active"
                     } else {
-                        "CPU Software (fallback)".into()
+                        "CPU Software (fallback)"
                     };
                     ui.label(RichText::new(format!("Dynamic backgrounds: {bg_mode}")).small());
                     if let Some(caps) = &media_caps {
-                        for line in caps.diagnostic_lines() {
-                            ui.label(RichText::new(line).small().weak());
-                        }
+                        let ff_status = if caps.ffmpeg_path.is_some() { "FFmpeg: ready" } else { "FFmpeg: not found" };
+                        ui.label(RichText::new(ff_status).small().weak());
+                        ui.collapsing("Technical video details", |ui| {
+                            for line in caps.diagnostic_lines() {
+                                ui.label(RichText::new(line).small().weak());
+                            }
+                        });
                     } else {
                         ui.label(RichText::new("FFmpeg: scanning hardware capabilities...").small().weak());
                     }
@@ -797,11 +802,25 @@ mod tests {
             device_type: "DiscreteGpu".into(),
             is_software: false,
         };
-        let av1_caps = kn_ui::media::HwMediaCaps { has_av1_nvenc: true, has_h264_nvenc: true, ..Default::default() };
+        let av1_caps = kn_ui::media::HwMediaCaps {
+            ffmpeg_path: Some(PathBuf::from("ffmpeg.exe")),
+            has_av1_nvenc: true,
+            has_h264_nvenc: true,
+            ..Default::default()
+        };
         assert!(classify_gpu_profile(Some(&rtx), Some(&av1_caps)).contains("AV1"));
 
-        let no_av1_caps = kn_ui::media::HwMediaCaps { has_av1_nvenc: false, has_h264_nvenc: true, ..Default::default() };
+        let no_av1_caps = kn_ui::media::HwMediaCaps {
+            ffmpeg_path: Some(PathBuf::from("ffmpeg.exe")),
+            has_av1_nvenc: false,
+            has_h264_nvenc: true,
+            ..Default::default()
+        };
         assert!(classify_gpu_profile(Some(&rtx), Some(&no_av1_caps)).contains("no AV1"));
+
+        let missing_ffmpeg_profile = classify_gpu_profile(Some(&rtx), None);
+        assert!(missing_ffmpeg_profile.contains("FFmpeg not found"));
+        assert!(!missing_ffmpeg_profile.contains("no AV1"));
 
         let amd = kn_ui::gpu::GpuRuntimeInfo {
             adapter_name: "AMD Radeon RX 7600".into(),

@@ -92,13 +92,38 @@ impl ExportEncoderPref {
 pub struct EncoderAttempt {
     pub encoder: &'static str,
     pub hevc_tag: bool,
+    pub pix_fmt: &'static str,
+}
+
+impl EncoderAttempt {
+    pub fn summary(self, is_fallback: bool) -> String {
+        let base = match self.encoder {
+            "av1_nvenc" => "AV1 · GPU NVIDIA",
+            "hevc_nvenc" => "H.265 · GPU NVIDIA",
+            "h264_nvenc" => "H.264 · GPU NVIDIA",
+            "av1_qsv" => "AV1 · GPU Intel",
+            "hevc_qsv" => "H.265 · GPU Intel",
+            "h264_qsv" => "H.264 · GPU Intel",
+            "av1_amf" => "AV1 · GPU AMD",
+            "hevc_amf" => "H.265 · GPU AMD",
+            "h264_amf" => "H.264 · GPU AMD",
+            "libsvtav1" => "AV1 · CPU",
+            "libx265" => "H.265 · CPU",
+            _ => "H.264 · CPU",
+        };
+        if is_fallback {
+            format!("{base} (fallback)")
+        } else {
+            base.to_string()
+        }
+    }
 }
 
 pub fn build_video_encoder_chain(codec: ExportCodec, pref: ExportEncoderPref, caps: Option<&kn_ui::media::HwMediaCaps>) -> Vec<EncoderAttempt> {
     let mut out = Vec::new();
-    let push_if = |out: &mut Vec<EncoderAttempt>, enc: &'static str, tag: bool, ok: bool| {
+    let push_if = |out: &mut Vec<EncoderAttempt>, enc: &'static str, tag: bool, pix_fmt: &'static str, ok: bool| {
         if ok && !out.iter().any(|e| e.encoder == enc) {
-            out.push(EncoderAttempt { encoder: enc, hevc_tag: tag });
+            out.push(EncoderAttempt { encoder: enc, hevc_tag: tag, pix_fmt });
         }
     };
     if pref != ExportEncoderPref::Software {
@@ -107,28 +132,28 @@ pub fn build_video_encoder_chain(codec: ExportCodec, pref: ExportEncoderPref, ca
         let try_qsv = matches!(pref, ExportEncoderPref::Auto | ExportEncoderPref::Qsv);
         match codec {
             ExportCodec::Av1 => {
-                push_if(&mut out, "av1_nvenc", false, try_nvenc && caps.is_some_and(|c| c.has_av1_nvenc));
-                push_if(&mut out, "av1_amf", false, try_amf && caps.is_some_and(|c| c.has_av1_amf));
-                push_if(&mut out, "av1_qsv", false, try_qsv && caps.is_some_and(|c| c.has_av1_qsv));
+                push_if(&mut out, "av1_nvenc", false, "yuv420p", try_nvenc && caps.is_some_and(|c| c.has_av1_nvenc));
+                push_if(&mut out, "av1_amf", false, "nv12", try_amf && caps.is_some_and(|c| c.has_av1_amf));
+                push_if(&mut out, "av1_qsv", false, "nv12", try_qsv && caps.is_some_and(|c| c.has_av1_qsv));
             }
             ExportCodec::H265 => {
-                push_if(&mut out, "hevc_nvenc", true, try_nvenc && caps.is_some_and(|c| c.has_hevc_nvenc));
-                push_if(&mut out, "hevc_amf", true, try_amf && caps.is_some_and(|c| c.has_hevc_amf));
-                push_if(&mut out, "hevc_qsv", true, try_qsv && caps.is_some_and(|c| c.has_hevc_qsv));
+                push_if(&mut out, "hevc_nvenc", true, "yuv420p", try_nvenc && caps.is_some_and(|c| c.has_hevc_nvenc));
+                push_if(&mut out, "hevc_amf", true, "nv12", try_amf && caps.is_some_and(|c| c.has_hevc_amf));
+                push_if(&mut out, "hevc_qsv", true, "nv12", try_qsv && caps.is_some_and(|c| c.has_hevc_qsv));
             }
             ExportCodec::H264 => {
-                push_if(&mut out, "h264_nvenc", false, try_nvenc && caps.is_some_and(|c| c.has_h264_nvenc));
-                push_if(&mut out, "h264_amf", false, try_amf && caps.is_some_and(|c| c.has_h264_amf));
-                push_if(&mut out, "h264_qsv", false, try_qsv && caps.is_some_and(|c| c.has_h264_qsv));
+                push_if(&mut out, "h264_nvenc", false, "yuv420p", try_nvenc && caps.is_some_and(|c| c.has_h264_nvenc));
+                push_if(&mut out, "h264_amf", false, "nv12", try_amf && caps.is_some_and(|c| c.has_h264_amf));
+                push_if(&mut out, "h264_qsv", false, "nv12", try_qsv && caps.is_some_and(|c| c.has_h264_qsv));
             }
         }
     }
     match codec {
-        ExportCodec::Av1 => push_if(&mut out, "libsvtav1", false, caps.is_none_or(|c| c.has_libsvtav1)),
-        ExportCodec::H265 => push_if(&mut out, "libx265", true, caps.is_none_or(|c| c.has_libx265)),
+        ExportCodec::Av1 => push_if(&mut out, "libsvtav1", false, "yuv420p", caps.is_none_or(|c| c.has_libsvtav1)),
+        ExportCodec::H265 => push_if(&mut out, "libx265", true, "yuv420p", caps.is_none_or(|c| c.has_libx265)),
         ExportCodec::H264 => {}
     }
-    push_if(&mut out, "libx264", false, true);
+    push_if(&mut out, "libx264", false, "yuv420p", true);
     out
 }
 
@@ -144,12 +169,13 @@ pub struct ExportState {
     /// Movie / GIF: play the show with its builds and transitions (else one still per slide).
     pub animated: bool,
     /// ffmpeg running in the background: (output, result).
-    encoding: Option<(PathBuf, Receiver<Result<(), String>>)>,
+    encoding: Option<(PathBuf, Receiver<Result<String, String>>)>,
     /// File > Print: export a PDF to a temporary file, then open it.
     print: bool,
     /// PowerPoint: slides as pictures (exactly as they look) instead of editable objects.
     pub pptx_pictures: bool,
     pub codec: ExportCodec,
+    synced: bool,
 }
 
 impl Default for ExportState {
@@ -167,6 +193,7 @@ impl Default for ExportState {
             print: false,
             pptx_pictures: false,
             codec: ExportCodec::H264,
+            synced: false,
         }
     }
 }
@@ -195,6 +222,7 @@ impl ExportState {
     pub fn show(&mut self, format: Format) {
         self.open = true;
         self.format = format;
+        self.synced = false;
     }
 }
 
@@ -230,7 +258,8 @@ fn poll_encoding(app: &mut App, ctx: &egui::Context) {
     match rx.try_recv() {
         Ok(r) => {
             let msg = match &r {
-                Ok(()) => format!("Exported to {}", out.display()),
+                Ok(info) if !info.is_empty() => format!("Exported to {} ({info})", out.display()),
+                Ok(_) => format!("Exported to {}", out.display()),
                 Err(e) => format!("Export failed: {e}"),
             };
             app.export.encoding = None;
@@ -257,6 +286,10 @@ fn poll_encoding(app: &mut App, ctx: &egui::Context) {
 fn dialog(app: &mut App, ctx: &egui::Context) {
     if !app.export.open {
         return;
+    }
+    if !app.export.synced {
+        app.export.codec = ExportCodec::from_key(&app.settings.export_codec);
+        app.export.synced = true;
     }
     let mut open = true;
     let mut go = false;
@@ -662,7 +695,7 @@ pub fn finish_recording(app: &mut App, dir: PathBuf, out: PathBuf, format: Forma
 }
 
 /// Movie or GIF from the recorded frames f00000.png… at `fps`.
-fn encode_frames_with_options(format: Format, frames: &std::path::Path, out: &std::path::Path, fps: f32, codec: ExportCodec, pref: ExportEncoderPref) -> Result<(), String> {
+fn encode_frames_with_options(format: Format, frames: &std::path::Path, out: &std::path::Path, fps: f32, codec: ExportCodec, pref: ExportEncoderPref) -> Result<String, String> {
     let input = frames.join("f%05d.png");
     let rate = format!("{fps}");
     let ffmpeg = kn_ui::media::resolve_tool("ffmpeg");
@@ -670,21 +703,21 @@ fn encode_frames_with_options(format: Format, frames: &std::path::Path, out: &st
         let mut cmd = std::process::Command::new(&ffmpeg);
         cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
         cmd.args(["-vf", "split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"]).arg(out);
-        return run_ffmpeg(cmd, std::time::Duration::from_secs(3600));
+        return run_ffmpeg(cmd, std::time::Duration::from_secs(3600)).map(|()| "GIF".to_string());
     }
     let caps = kn_ui::media::hw_caps();
     let chain = build_video_encoder_chain(codec, pref, caps.as_ref());
     let mut last_err = String::from("ffmpeg failed");
-    for attempt in chain {
+    for (idx, attempt) in chain.into_iter().enumerate() {
         let mut cmd = std::process::Command::new(&ffmpeg);
         cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
-        cmd.args(["-c:v", attempt.encoder, "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]);
+        cmd.args(["-c:v", attempt.encoder, "-pix_fmt", attempt.pix_fmt, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]);
         if attempt.hevc_tag {
             cmd.args(["-tag:v", "hvc1"]);
         }
         cmd.arg(out);
         match run_ffmpeg(cmd, std::time::Duration::from_secs(3600)) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(attempt.summary(idx > 0)),
             Err(e) => last_err = e,
         }
     }
@@ -693,10 +726,10 @@ fn encode_frames_with_options(format: Format, frames: &std::path::Path, out: &st
 
 /// Movie (H.264 / H.265 / AV1 MP4) or animated GIF from numbered PNG frames, one per slide, with ffmpeg.
 fn encode(format: Format, frames: &std::path::Path, out: &std::path::Path, secs: f32) -> Result<(), String> {
-    encode_with_options(format, frames, out, secs, ExportCodec::H264, ExportEncoderPref::Auto)
+    encode_with_options(format, frames, out, secs, ExportCodec::H264, ExportEncoderPref::Auto).map(|_| ())
 }
 
-fn encode_with_options(format: Format, frames: &std::path::Path, out: &std::path::Path, secs: f32, codec: ExportCodec, pref: ExportEncoderPref) -> Result<(), String> {
+fn encode_with_options(format: Format, frames: &std::path::Path, out: &std::path::Path, secs: f32, codec: ExportCodec, pref: ExportEncoderPref) -> Result<String, String> {
     let input = frames.join("f%04d.png");
     let rate = format!("1/{secs}");
     let ffmpeg = kn_ui::media::resolve_tool("ffmpeg");
@@ -704,21 +737,21 @@ fn encode_with_options(format: Format, frames: &std::path::Path, out: &std::path
         let mut cmd = std::process::Command::new(&ffmpeg);
         cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
         cmd.args(["-vf", "split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"]).arg(out);
-        return run_ffmpeg(cmd, std::time::Duration::from_secs(1800));
+        return run_ffmpeg(cmd, std::time::Duration::from_secs(1800)).map(|()| "GIF".to_string());
     }
     let caps = kn_ui::media::hw_caps();
     let chain = build_video_encoder_chain(codec, pref, caps.as_ref());
     let mut last_err = String::from("ffmpeg failed");
-    for attempt in chain {
+    for (idx, attempt) in chain.into_iter().enumerate() {
         let mut cmd = std::process::Command::new(&ffmpeg);
         cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
-        cmd.args(["-c:v", attempt.encoder, "-r", "30", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]);
+        cmd.args(["-c:v", attempt.encoder, "-r", "30", "-pix_fmt", attempt.pix_fmt, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]);
         if attempt.hevc_tag {
             cmd.args(["-tag:v", "hvc1"]);
         }
         cmd.arg(out);
         match run_ffmpeg(cmd, std::time::Duration::from_secs(1800)) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(attempt.summary(idx > 0)),
             Err(e) => last_err = e,
         }
     }
@@ -1170,7 +1203,15 @@ mod tests {
         let h265_attempts = build_video_encoder_chain(ExportCodec::H265, ExportEncoderPref::Auto, Some(&rtx_no_av1));
         assert_eq!(h265_attempts[0].encoder, "hevc_nvenc");
         assert!(h265_attempts[0].hevc_tag);
+        assert_eq!(h265_attempts[0].pix_fmt, "yuv420p");
+        assert_eq!(h265_attempts[0].summary(false), "H.265 · GPU NVIDIA");
         assert_eq!(h265_attempts.last().unwrap().encoder, "libx264");
+        assert_eq!(h265_attempts.last().unwrap().summary(true), "H.264 · CPU (fallback)");
+
+        let qsv_caps = HwMediaCaps { has_h264_qsv: true, has_libx264: true, ..Default::default() };
+        let qsv_attempts = build_video_encoder_chain(ExportCodec::H264, ExportEncoderPref::Qsv, Some(&qsv_caps));
+        assert_eq!(qsv_attempts[0].encoder, "h264_qsv");
+        assert_eq!(qsv_attempts[0].pix_fmt, "nv12");
 
         let sw_chain: Vec<&str> = build_video_encoder_chain(ExportCodec::H264, ExportEncoderPref::Software, Some(&rtx5050)).into_iter().map(|e| e.encoder).collect();
         assert_eq!(sw_chain, vec!["libx264"]);

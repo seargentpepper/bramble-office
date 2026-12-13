@@ -270,7 +270,12 @@ fn web_video_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
 /// Format > Live Video: which camera it shows, and the preview on the slide while editing.
 fn live_video_panel(app: &mut App, ui: &mut egui::Ui) {
     section(ui, "Live Video");
-    ui.label(theme::bold("Source"));
+    ui.horizontal(|ui| {
+        ui.label(theme::bold("Source"));
+        if ui.small_button("Refresh").clicked() {
+            crate::media::refresh_cameras();
+        }
+    });
     let cams = crate::media::cameras();
     let cur = crate::media::camera_device();
     let name = cams.iter().find(|(d, _)| *d == cur).map(|(_, n)| n.clone()).unwrap_or_else(|| if cams.is_empty() { "No Camera".into() } else { cur.clone() });

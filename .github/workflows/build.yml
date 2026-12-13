@@ -42,7 +42,36 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force out/keydeck, dist | Out-Null
+          New-Item -ItemType Directory -Force out/keydeck/bin, dist | Out-Null
+          $ffZip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          $ffDir = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            try {
+              $ProgressPreference = 'SilentlyContinue'
+              Invoke-WebRequest -Uri $url -OutFile $ffZip -UseBasicParsing
+              $ok = $true
+              break
+            } catch {
+              Write-Host "FFmpeg download attempt $i failed: $_"
+              Start-Sleep -Seconds 5
+            }
+          }
+          if (-not $ok) { throw 'Failed to download FFmpeg for Windows package' }
+          Expand-Archive -Path $ffZip -DestinationPath $ffDir -Force
+          $binSrc = Get-ChildItem -Path $ffDir -Directory | ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $binSrc) { throw 'FFmpeg bin directory not found in archive' }
+          foreach ($exe in @('ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe')) {
+            $src = Join-Path $binSrc $exe
+            if (-not (Test-Path $src)) { throw "Missing $exe in FFmpeg archive" }
+            Copy-Item -Path $src -Destination (Join-Path 'out/keydeck/bin' $exe) -Force
+          }
+          $encOut = & 'out/keydeck/bin/ffmpeg.exe' -hide_banner -encoders
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled ffmpeg.exe failed to run' }
+          foreach ($req in @('av1_nvenc', 'hevc_nvenc', 'h264_nvenc', 'libx264')) {
+            if (-not ($encOut -match $req)) { throw "Bundled ffmpeg.exe missing required encoder: $req" }
+          }
           Copy-Item keynote-linux/target/release/keydeck.exe, LICENSE, README.md out/keydeck/
           Compress-Archive -Path out/keydeck -DestinationPath dist/Keydeck-windows-x86_64.zip
       - uses: actions/upload-artifact@v4

@@ -822,7 +822,7 @@ pub fn camera_device() -> String {
     if let Some(d) = CAMERA.lock().ok().and_then(|c| c.clone()).filter(|d| !d.is_empty()) {
         return d;
     }
-    cameras().into_iter().next().map(|(d, _)| d).unwrap_or_else(|| "/dev/video0".into())
+    cameras().into_iter().next().map(|(d, _)| d).unwrap_or_else(|| if cfg!(target_os = "windows") { String::new() } else { "/dev/video0".into() })
 }
 
 pub fn set_camera_device(dev: &str) {
@@ -831,35 +831,117 @@ pub fn set_camera_device(dev: &str) {
     }
 }
 
-/// Cameras (video capture devices) with their names, from /sys/class/video4linux. A camera
-/// often has several nodes (metadata, IR): only the first node of each named device is kept.
-pub fn cameras() -> Vec<(String, String)> {
+pub fn parse_dshow_cameras(stderr: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    let Ok(rd) = std::fs::read_dir("/sys/class/video4linux") else { return out };
-    let mut nodes: Vec<(u32, String, String)> = rd
-        .flatten()
-        .filter_map(|e| {
-            let node = e.file_name().to_string_lossy().to_string();
-            let n: u32 = node.strip_prefix("video")?.parse().ok()?;
-            let name = std::fs::read_to_string(e.path().join("name")).ok()?.trim().to_string();
-            // index 0 is the capture node of a device (others are metadata)
-            let index = std::fs::read_to_string(e.path().join("index")).ok().and_then(|i| i.trim().parse::<u32>().ok()).unwrap_or(0);
-            (index == 0).then_some((n, format!("/dev/{node}"), name))
-        })
-        .collect();
-    nodes.sort();
-    for (_, dev, name) in nodes {
-        if !out.iter().any(|(_, n)| *n == name) {
-            out.push((dev, name));
+    let mut in_video_section = false;
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("DirectShow video devices") {
+            in_video_section = true;
+            continue;
+        }
+        if trimmed.contains("DirectShow audio devices") {
+            in_video_section = false;
+            continue;
+        }
+        if trimmed.contains("Alternative name") {
+            continue;
+        }
+        let is_video_line = trimmed.ends_with("(video)") || (in_video_section && !trimmed.ends_with("(audio)"));
+        if !is_video_line {
+            continue;
+        }
+        if let Some(start) = trimmed.find('"') {
+            if let Some(end) = trimmed[start + 1..].find('"') {
+                let name = trimmed[start + 1..start + 1 + end].trim().to_string();
+                if !name.is_empty() && !out.iter().any(|(d, _)| *d == name) {
+                    out.push((name.clone(), name));
+                }
+            }
         }
     }
     out
 }
 
+#[cfg(target_os = "windows")]
+static WIN_CAMERAS: OnceLock<Mutex<Vec<(String, String)>>> = OnceLock::new();
+#[cfg(target_os = "windows")]
+static WIN_CAMERA_PROBE_STARTED: AtomicBool = AtomicBool::new(false);
+
+pub fn start_camera_probe() {
+    #[cfg(target_os = "windows")]
+    if !WIN_CAMERA_PROBE_STARTED.swap(true, Ordering::Relaxed) {
+        refresh_cameras();
+    }
+}
+
+pub fn refresh_cameras() {
+    #[cfg(target_os = "windows")]
+    {
+        let slot = WIN_CAMERAS.get_or_init(|| Mutex::new(Vec::new()));
+        std::thread::spawn(move || {
+            let mut cmd = Command::new(resolve_tool("ffmpeg"));
+            crate::no_console(&mut cmd);
+            let out = cmd
+                .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .output()
+                .ok();
+            if let Some(o) = out {
+                let list = parse_dshow_cameras(&String::from_utf8_lossy(&o.stderr));
+                if let Ok(mut g) = slot.lock() {
+                    *g = list;
+                }
+            }
+        });
+    }
+}
+
+/// Cameras (video capture devices) with their names.
+/// Linux reads `/sys/class/video4linux`; Windows uses cached FFmpeg DirectShow enumeration.
+pub fn cameras() -> Vec<(String, String)> {
+    #[cfg(target_os = "windows")]
+    {
+        start_camera_probe();
+        return WIN_CAMERAS.get().and_then(|m| m.lock().ok().map(|g| g.clone())).unwrap_or_default();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let Ok(rd) = std::fs::read_dir("/sys/class/video4linux") else { return out };
+        let mut nodes: Vec<(u32, String, String)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let node = e.file_name().to_string_lossy().to_string();
+                let n: u32 = node.strip_prefix("video")?.parse().ok()?;
+                let name = std::fs::read_to_string(e.path().join("name")).ok()?.trim().to_string();
+                // index 0 is the capture node of a device (others are metadata)
+                let index = std::fs::read_to_string(e.path().join("index")).ok().and_then(|i| i.trim().parse::<u32>().ok()).unwrap_or(0);
+                (index == 0).then_some((n, format!("/dev/{node}"), name))
+            })
+            .collect();
+        nodes.sort();
+        for (_, dev, name) in nodes {
+            if !out.iter().any(|(_, n)| *n == name) {
+                out.push((dev, name));
+            }
+        }
+        out
+    }
+}
+
 fn camera_worker(sh: &Shared, w: u32, h: u32, ctx: &egui::Context) {
     let device = camera_device();
+    #[cfg(target_os = "windows")]
+    if device.is_empty() || device.starts_with("/dev/") {
+        return;
+    }
     let mut c = Command::new(resolve_tool("ffmpeg"));
     crate::no_console(&mut c);
+    #[cfg(target_os = "windows")]
+    c.args(["-nostdin", "-loglevel", "error", "-f", "dshow", "-rtbufsize", "100M", "-i", &format!("video={device}")]);
+    #[cfg(not(target_os = "windows"))]
     c.args(["-nostdin", "-loglevel", "error", "-f", "v4l2", "-i", &device]);
     c.args(["-an", "-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -1312,5 +1394,26 @@ mod tests {
         assert!(set_process_suspended(pid, false));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn parse_dshow_cameras_reads_physical_and_virtual_cameras() {
+        let stderr = r#"
+[dshow @ 000001] "Integrated Camera" (video)
+[dshow @ 000001]   Alternative name "@device_pnp_\\?\usb#vid_04f2"
+[dshow @ 000001] "Camera (NVIDIA Broadcast)" (video)
+[dshow @ 000001] "OBS Virtual Camera" (video)
+[dshow @ 000001] "Immersed Webcam" (video)
+[dshow @ 000001] "Microphone (Realtek)" (audio)
+"#;
+        let cams = parse_dshow_cameras(stderr);
+        assert_eq!(cams.len(), 4);
+        assert_eq!(cams[0].0, "Integrated Camera");
+        assert_eq!(cams[1].0, "Camera (NVIDIA Broadcast)");
+        assert_eq!(cams[2].0, "OBS Virtual Camera");
+        assert_eq!(cams[3].0, "Immersed Webcam");
+
+        let legacy = "[dshow @ 01] DirectShow video devices\n[dshow @ 01]  \"OBS Virtual Camera\"\n[dshow @ 01] DirectShow audio devices\n[dshow @ 01]  \"Mic\"\n";
+        assert_eq!(parse_dshow_cameras(legacy), vec![("OBS Virtual Camera".into(), "OBS Virtual Camera".into())]);
     }
 }

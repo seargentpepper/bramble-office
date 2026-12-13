@@ -2015,7 +2015,8 @@ fn finish_narration(app: &mut App, mut n: Narration) {
     }
     let mov = n.wav.with_extension("mov");
     let _ = std::fs::remove_file(&mov);
-    let mut c = std::process::Command::new("ffmpeg");
+    let mut c = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
+    kn_ui::no_console(&mut c);
     c.args(["-y", "-loglevel", "error"]);
     if n.wav.metadata().is_ok_and(|m| m.len() > 64) {
         c.arg("-i").arg(&n.wav);

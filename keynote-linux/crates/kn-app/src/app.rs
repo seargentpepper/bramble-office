@@ -2642,6 +2642,7 @@ impl eframe::App for App {
         kn_ui::lite::detect(_frame);
         kn_ui::gpu::capture_runtime_info(_frame);
         kn_ui::media::start_hw_probe();
+        kn_ui::media::start_camera_probe();
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
         if kn_ui::usertheme::tick(&ctx) {
