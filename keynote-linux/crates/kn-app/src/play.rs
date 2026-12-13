@@ -1267,8 +1267,13 @@ fn motion_texture(app: &mut App, ctx: &egui::Context, rect: Rect, mb: &kn_model:
 }
 
 fn draw_motion(app: &mut App, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, mb: &kn_model::motionbg::MotionBg) {
-    let tex = motion_texture(app, ctx, rect, mb);
-    painter.image(tex.id(), rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    let w = ((rect.width() * ctx.pixels_per_point()) / 2.5).clamp(480.0, 1280.0) as u32;
+    let h = (w as f32 * rect.height() / rect.width().max(1.0)).round().max(2.0) as u32;
+    let t = since(app.motion_clock).as_secs_f32();
+    if !crate::motion_gpu::paint(painter, rect, mb, t, w, h, app.settings.gpu_motion_bg) {
+        let tex = motion_texture(app, ctx, rect, mb);
+        painter.image(tex.id(), rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    }
     ctx.request_repaint();
 }
 

@@ -530,8 +530,10 @@ fn canvas_inner(app: &mut App, ui: &mut egui::Ui, scene: &SlideScene, view: &Vie
         let w = ((view.rect.width() * ppp) / 2.5).clamp(320.0, 1024.0) as u32;
         let h = (w as f32 * scene.size.h / scene.size.w).round().max(2.0) as u32;
         let t = if app.preview_motion { app.motion_clock.elapsed().as_secs_f32() } else { 0.0 };
-        let tex = app.motion_tex.get(&ctx, mb, t, w, h);
-        painter.image(tex.id(), view.rect, uv, Color32::WHITE);
+        if !crate::motion_gpu::paint(&painter, view.rect, mb, t, w, h, app.settings.gpu_motion_bg) {
+            let tex = app.motion_tex.get(&ctx, mb, t, w, h);
+            painter.image(tex.id(), view.rect, uv, Color32::WHITE);
+        }
         if app.preview_motion {
             ctx.request_repaint();
         }

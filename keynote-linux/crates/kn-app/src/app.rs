@@ -45,6 +45,12 @@ enum Job {
     Media(Receiver<Result<crate::media::Picked, String>>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RestartState {
+    Confirm,
+    WaitSave,
+}
+
 pub struct App {
     pub doc: Option<Document>,
     pub slides: Vec<SlideInfo>,
@@ -169,6 +175,8 @@ pub struct App {
     /// Window buttons as the desktop lays them out.
     pub buttons: crate::winframe::ButtonLayout,
     pub preview_motion: bool,
+    pub startup_settings: crate::settings::Settings,
+    pub pending_restart: Option<RestartState>,
     /// View > Guides: user guides shown / the layout's guides shown; Slide > Copy Guides.
     pub show_guides: bool,
     pub show_layout_guides: bool,
@@ -237,6 +245,9 @@ pub struct DocTab {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> App {
+        if let Some(rs) = &cc.wgpu_render_state {
+            crate::motion_gpu::init(rs);
+        }
         App::with_ctx(&cc.egui_ctx, files)
     }
 
@@ -336,6 +347,8 @@ impl App {
             title_press_at: -1.0,
             buttons: crate::winframe::ButtonLayout::from_desktop(),
             preview_motion: true,
+            startup_settings: crate::settings::Settings::load(),
+            pending_restart: None,
             show_guides: true,
             show_layout_guides: false,
             copied_guides: None,
@@ -694,7 +707,79 @@ impl App {
     }
 
     /// Whether any open tab has unsaved changes.
-    #[cfg(target_arch = "wasm32")]
+    pub fn relaunch_and_close(&self, ctx: &egui::Context) {
+        self.settings.save();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(exe) = std::env::current_exe() {
+            let mut cmd = std::process::Command::new(exe);
+            for t in &self.tabs {
+                if let Some(p) = t.as_ref().and_then(|tab| tab.doc.as_ref()).and_then(|d| d.path.as_ref()) {
+                    cmd.arg(p);
+                }
+            }
+            let _ = cmd.spawn();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn restart_modal(&mut self, ctx: &egui::Context) {
+        let Some(state) = self.pending_restart else { return };
+        if state == RestartState::WaitSave {
+            if !self.any_dirty() {
+                self.pending_restart = None;
+                self.relaunch_and_close(ctx);
+            }
+            return;
+        }
+        let dirty = self.any_dirty();
+        let mut action: Option<u8> = None;
+        kn_ui::winframe::modal(ctx, egui::Id::unique("restart-gpu-modal"), |ui| {
+            ui.set_max_width(400.0);
+            if dirty {
+                ui.label(theme::bold("Unsaved Changes"));
+                ui.add_space(4.0);
+                ui.label("Save your presentation before restarting Keydeck to apply the new graphics engine.");
+            } else {
+                ui.label(theme::bold("Restart Keydeck"));
+                ui.add_space(4.0);
+                ui.label("Keydeck will restart to apply the new graphics adapter or engine.");
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    action = Some(0);
+                }
+                if dirty {
+                    if ui.button("Restart Without Saving").clicked() {
+                        action = Some(1);
+                    }
+                    if ui.add(egui::Button::new("Save & Restart").fill(theme::ACCENT())).clicked() {
+                        action = Some(2);
+                    }
+                } else if ui.add(egui::Button::new("Restart Now").fill(theme::ACCENT())).clicked() {
+                    action = Some(1);
+                }
+            });
+        });
+        match action {
+            Some(0) => self.pending_restart = None,
+            Some(1) => {
+                self.pending_restart = None;
+                self.relaunch_and_close(ctx);
+            }
+            Some(2) => {
+                self.save();
+                if !self.any_dirty() {
+                    self.pending_restart = None;
+                    self.relaunch_and_close(ctx);
+                } else {
+                    self.pending_restart = Some(RestartState::WaitSave);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn any_dirty(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| d.dirty)
             || self.tabs.iter().flatten().any(|t| t.doc.as_ref().is_some_and(|d| d.dirty))
@@ -2555,6 +2640,8 @@ impl eframe::App for App {
         crate::glass::native_blur(_frame, crate::glass::translucent_panes());
         let ctx = ui.ctx().clone();
         kn_ui::lite::detect(_frame);
+        kn_ui::gpu::capture_runtime_info(_frame);
+        kn_ui::media::start_hw_probe();
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
         if kn_ui::usertheme::tick(&ctx) {
@@ -2757,6 +2844,7 @@ impl App {
         crate::themes::chooser(self, &ctx);
         crate::chartedit::ui(self, &ctx);
         crate::settings::settings_window(self, &ctx);
+        self.restart_modal(&ctx);
         crate::remote::tick(self, &ctx);
         crate::spellwin::window(self, &ctx);
         crate::webmedia::window(self, &ctx);

@@ -1,7 +1,0 @@
-[build]
-target = "index.html"
-dist = "../../../dist/web/letters"
-public_url = "./"
-
-[serve]
-port = 8783
