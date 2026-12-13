@@ -949,6 +949,7 @@ impl App {
         self.fileops.untitled_name = t.untitled_name;
         // object caches are keyed by object ids, which differ between documents
         self.renderer.clear_caches();
+        self.live_cam = None;
         self.nav_scrolled_to = None;
         self.nav_drag = None;
     }
@@ -989,6 +990,7 @@ impl App {
             crate::recovery::discard(s);
         }
         if i == self.active_tab {
+            self.live_cam = None;
             if self.tabs.len() == 1 {
                 self.restore(DocTab::default());
                 return;
@@ -1861,6 +1863,7 @@ impl App {
     /// Play the slideshow (Play > In Window / In Fullscreen), or rehearse it: presenter display only.
     pub fn start_play(&mut self, from: usize, rehearse: bool) {
         self.commit_notes();
+        self.live_cam = None;
         if self.doc.is_some() && !self.slides.is_empty() {
             // the show needs every picture at once (no grey stand-ins while they decode)
             self.renderer.set_async_images(false);
@@ -2462,6 +2465,8 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
+        self.live_cam = None;
+        self.play = None;
         crate::recovery::on_exit();
     }
 

@@ -86,6 +86,11 @@ pub struct Settings {
     pub video_hw_accel: String,
     pub export_codec: String,
     pub export_encoder: String,
+    /// Live Video appearance (stored externally in settings.txt so .key files stay untouched).
+    pub live_mirror: bool,
+    pub live_zoom: f32,
+    pub live_mask: String,
+    pub live_corner_radius: u8,
     /// Settings > Shortcuts: the menu commands' custom shortcuts.
     pub keys: kn_ui::keys::Bindings,
 }
@@ -144,20 +149,35 @@ impl Default for Settings {
             video_hw_accel: "auto".into(),
             export_codec: "h264".into(),
             export_encoder: "auto".into(),
+            live_mirror: false,
+            live_zoom: 1.0,
+            live_mask: "rect".into(),
+            live_corner_radius: 15,
             keys: kn_ui::keys::Bindings::default(),
         }
     }
 }
 
 fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("keydeck").join("settings.txt"))
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".config")))?;
+        return Some(base.join("keydeck").join("settings.txt"));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("keydeck").join("settings.txt"))
+    }
 }
 
 impl Settings {
     /// Every on/off setting with its name in settings.txt.
-    fn flags(&mut self) -> [(&'static str, &mut bool); 34] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 35] {
         [
+            ("live_mirror", &mut self.live_mirror),
             ("gpu_motion_bg", &mut self.gpu_motion_bg),
             ("reduce_effects", &mut self.reduce_effects),
             ("classic_look", &mut self.classic_look),
@@ -235,6 +255,18 @@ impl Settings {
                 s.export_encoder = match v { "auto" | "nvenc" | "amf" | "qsv" | "software" => v, _ => "auto" }.into();
                 continue;
             }
+            if k == "live_zoom" {
+                s.live_zoom = v.parse::<f32>().ok().filter(|z| z.is_finite()).unwrap_or(1.0).clamp(1.0, 3.0);
+                continue;
+            }
+            if k == "live_mask" {
+                s.live_mask = match v { "rect" | "rounded" | "circle" => v, _ => "rect" }.into();
+                continue;
+            }
+            if k == "live_corner_radius" {
+                s.live_corner_radius = v.parse().unwrap_or(15).min(50);
+                continue;
+            }
             if k == "author_color" {
                 s.author_color = v.parse().unwrap_or(0).min(9);
                 continue;
@@ -291,6 +323,9 @@ impl Settings {
         text.push_str(&format!("video_hw_accel={}\n", self.video_hw_accel));
         text.push_str(&format!("export_codec={}\n", self.export_codec));
         text.push_str(&format!("export_encoder={}\n", self.export_encoder));
+        text.push_str(&format!("live_zoom={:.2}\n", self.live_zoom.clamp(1.0, 3.0)));
+        text.push_str(&format!("live_mask={}\n", self.live_mask));
+        text.push_str(&format!("live_corner_radius={}\n", self.live_corner_radius.min(50)));
         text.push_str(&format!("ruler_units={}\n", self.ruler_units));
         text.push_str(&format!("ui_scale={}\n", self.ui_scale));
         text.push_str(&format!("ui_layout={}\n", self.ui_layout));
@@ -303,6 +338,20 @@ impl Settings {
         text.push_str(&format!("color_theme={}\n", self.color_theme));
         text.push_str(&self.keys.to_text());
         text
+    }
+
+    pub fn live_video_style(&self) -> crate::builds::LiveVideoStyle {
+        let mask = match self.live_mask.as_str() {
+            "rounded" => crate::builds::LiveVideoMask::Rounded,
+            "circle" => crate::builds::LiveVideoMask::Circle,
+            _ => crate::builds::LiveVideoMask::Rect,
+        };
+        crate::builds::LiveVideoStyle {
+            mirror: self.live_mirror,
+            zoom: self.live_zoom.clamp(1.0, 3.0),
+            mask,
+            corner_radius: f32::from(self.live_corner_radius.min(50)) / 100.0,
+        }
     }
 
     pub fn save(&self) {
@@ -845,5 +894,24 @@ mod tests {
             is_software: true,
         };
         assert!(classify_gpu_profile(Some(&cpu), None).contains("CPU Software"));
+    }
+
+    #[test]
+    fn live_video_settings_round_trip_and_clamp() {
+        let mut s = Settings::default();
+        s.live_mirror = true;
+        s.live_zoom = 2.25;
+        s.live_mask = "circle".into();
+        s.live_corner_radius = 28;
+        let parsed = Settings::parse_text(&s.to_text());
+        assert!(parsed.live_mirror);
+        assert!((parsed.live_zoom - 2.25).abs() < 0.001);
+        assert_eq!(parsed.live_mask, "circle");
+        assert_eq!(parsed.live_corner_radius, 28);
+
+        let clamped = Settings::parse_text("live_zoom=9.5\nlive_mask=invalid\nlive_corner_radius=99\n");
+        assert!((clamped.live_zoom - 3.0).abs() < 0.001);
+        assert_eq!(clamped.live_mask, "rect");
+        assert_eq!(clamped.live_corner_radius, 50);
     }
 }

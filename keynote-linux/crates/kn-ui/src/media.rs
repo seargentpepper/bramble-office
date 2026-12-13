@@ -6,7 +6,7 @@
 //! the sound. The UI thread only uploads the newest frame to a texture; it never waits on a child.
 //! Dropping a player kills its children (the worker thread reaps them).
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -931,6 +931,118 @@ pub fn cameras() -> Vec<(String, String)> {
     }
 }
 
+pub fn read_bmp_frame<R: Read>(
+    reader: &mut R,
+    expected_w: u32,
+    expected_h: u32,
+    raw_buf: &mut Vec<u8>,
+    out_rgba: &mut Vec<u8>,
+) -> Option<(u32, u32)> {
+    let mut pushback: VecDeque<u8> = VecDeque::new();
+    let next_byte = |r: &mut R, pb: &mut VecDeque<u8>| -> Option<u8> {
+        if let Some(b) = pb.pop_front() {
+            return Some(b);
+        }
+        let mut b = [0u8; 1];
+        r.read_exact(&mut b).ok()?;
+        Some(b[0])
+    };
+    let read_exact_buf = |r: &mut R, pb: &mut VecDeque<u8>, mut dst: &mut [u8]| -> bool {
+        while !dst.is_empty() && !pb.is_empty() {
+            if let Some(b) = pb.pop_front() {
+                dst[0] = b;
+                dst = &mut dst[1..];
+            }
+        }
+        if dst.is_empty() {
+            return true;
+        }
+        r.read_exact(dst).is_ok()
+    };
+
+    loop {
+        let mut b0 = next_byte(reader, &mut pushback)?;
+        while b0 != b'B' {
+            b0 = next_byte(reader, &mut pushback)?;
+        }
+        let b1 = next_byte(reader, &mut pushback)?;
+        if b1 != b'M' {
+            pushback.push_front(b1);
+            continue;
+        }
+        let mut hdr = [0u8; 52];
+        if !read_exact_buf(reader, &mut pushback, &mut hdr) {
+            return None;
+        }
+
+        let file_size = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let pixel_offset = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as usize;
+        let dib_size = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
+        let bmp_w = i32::from_le_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
+        let bmp_h = i32::from_le_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
+        let planes = u16::from_le_bytes([hdr[24], hdr[25]]);
+        let bpp = u16::from_le_bytes([hdr[26], hdr[27]]);
+        let compression = u32::from_le_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]);
+
+        let valid = dib_size >= 40
+            && planes == 1
+            && compression == 0
+            && (bpp == 24 || bpp == 32)
+            && bmp_w > 0
+            && bmp_h != 0
+            && pixel_offset >= 54
+            && file_size <= 64 * 1024 * 1024;
+
+        if valid {
+            let bw = bmp_w as u32;
+            let bh = bmp_h.unsigned_abs();
+            let bytes_per_px = (bpp / 8) as usize;
+            let row_stride = (bw as usize * bytes_per_px + 3) & !3;
+            if let Some(payload_len) = row_stride.checked_mul(bh as usize) {
+                if bw == expected_w && bh == expected_h && file_size >= pixel_offset.saturating_add(payload_len) {
+                    let mut extra = pixel_offset - 54;
+                    while extra > 0 {
+                        let _ = next_byte(reader, &mut pushback)?;
+                        extra -= 1;
+                    }
+                    raw_buf.resize(payload_len, 0);
+                    if !read_exact_buf(reader, &mut pushback, raw_buf) {
+                        return None;
+                    }
+                    let mut trailing = file_size - pixel_offset - payload_len;
+                    while trailing > 0 {
+                        let _ = next_byte(reader, &mut pushback)?;
+                        trailing -= 1;
+                    }
+                    let bw_usize = bw as usize;
+                    let bh_usize = bh as usize;
+                    out_rgba.resize(bw_usize * bh_usize * 4, 0);
+                    let top_down = bmp_h < 0;
+                    for y in 0..bh_usize {
+                        let src_y = if top_down { y } else { bh_usize - 1 - y };
+                        let src_row = &raw_buf[src_y * row_stride..src_y * row_stride + bw_usize * bytes_per_px];
+                        let dst_row = &mut out_rgba[y * bw_usize * 4..(y + 1) * bw_usize * 4];
+                        for x in 0..bw_usize {
+                            let s = x * bytes_per_px;
+                            let d = x * 4;
+                            dst_row[d] = src_row[s + 2];
+                            dst_row[d + 1] = src_row[s + 1];
+                            dst_row[d + 2] = src_row[s];
+                            dst_row[d + 3] = 255;
+                        }
+                    }
+                    return Some((bw, bh));
+                }
+            }
+        }
+
+        // False "BM" sync: push hdr bytes back in order so any real "BM" inside hdr is still scanned.
+        for &b in hdr.iter().rev() {
+            pushback.push_front(b);
+        }
+    }
+}
+
 fn camera_worker(sh: &Shared, w: u32, h: u32, ctx: &egui::Context) {
     let device = camera_device();
     #[cfg(target_os = "windows")]
@@ -940,28 +1052,93 @@ fn camera_worker(sh: &Shared, w: u32, h: u32, ctx: &egui::Context) {
     let mut c = Command::new(resolve_tool("ffmpeg"));
     crate::no_console(&mut c);
     #[cfg(target_os = "windows")]
-    c.args(["-nostdin", "-loglevel", "error", "-f", "dshow", "-rtbufsize", "100M", "-i", &format!("video={device}")]);
+    c.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "dshow",
+        "-rtbufsize",
+        "100M",
+        "-i",
+        &format!("video={device}"),
+        "-an",
+        "-vf",
+        &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"),
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "bmp",
+        "-pix_fmt",
+        "bgr24",
+        "-",
+    ]);
     #[cfg(not(target_os = "windows"))]
-    c.args(["-nostdin", "-loglevel", "error", "-f", "v4l2", "-i", &device]);
-    c.args(["-an", "-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+    c.args([
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "v4l2",
+        "-i",
+        &device,
+        "-an",
+        "-vf",
+        &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-",
+    ]);
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let Ok(mut child) = c.spawn() else { return };
     let mut out = child.stdout.take();
     if let Ok(mut ch) = sh.children.lock() {
         ch.push(child);
     }
-    let frame_len = (w * h * 4) as usize;
-    let mut buf = vec![0u8; frame_len];
-    let mut seq = 0u64;
-    while let Some(o) = out.as_mut() {
-        if o.read_exact(&mut buf).is_err() || sh.stopped() {
-            break;
+    #[cfg(target_os = "windows")]
+    {
+        let Some(o) = out.take() else { return };
+        let mut reader = std::io::BufReader::with_capacity(64 * 1024, o);
+        let mut raw_buf = Vec::new();
+        let mut rgba_buf = Vec::new();
+        let mut seq = 0u64;
+        while !sh.stopped() {
+            let Some((fw, fh)) = read_bmp_frame(&mut reader, w, h, &mut raw_buf, &mut rgba_buf) else {
+                break;
+            };
+            let frame_len = (fw as usize) * (fh as usize) * 4;
+            seq += 1;
+            if let Ok(mut f) = sh.frame.lock() {
+                let rgba = match f.take() {
+                    Some(mut old) if old.rgba.len() == frame_len => {
+                        old.rgba.copy_from_slice(&rgba_buf);
+                        old.rgba
+                    }
+                    _ => rgba_buf.clone(),
+                };
+                *f = Some(Frame { seq, size: [fw as usize, fh as usize], rgba });
+            }
+            ctx.request_repaint();
         }
-        seq += 1;
-        if let Ok(mut f) = sh.frame.lock() {
-            *f = Some(Frame { seq, size: [w as usize, h as usize], rgba: buf.clone() });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let frame_len = (w * h * 4) as usize;
+        let mut buf = vec![0u8; frame_len];
+        let mut seq = 0u64;
+        while let Some(o) = out.as_mut() {
+            if o.read_exact(&mut buf).is_err() || sh.stopped() {
+                break;
+            }
+            seq += 1;
+            if let Ok(mut f) = sh.frame.lock() {
+                *f = Some(Frame { seq, size: [w as usize, h as usize], rgba: buf.clone() });
+            }
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     }
 }
 
@@ -1415,5 +1592,92 @@ mod tests {
 
         let legacy = "[dshow @ 01] DirectShow video devices\n[dshow @ 01]  \"OBS Virtual Camera\"\n[dshow @ 01] DirectShow audio devices\n[dshow @ 01]  \"Mic\"\n";
         assert_eq!(parse_dshow_cameras(legacy), vec![("OBS Virtual Camera".into(), "OBS Virtual Camera".into())]);
+    }
+
+    fn make_test_bmp(w: u32, h: i32, bpp: u16, rgb_pixels: &[[u8; 3]]) -> Vec<u8> {
+        let bh = h.unsigned_abs();
+        let bytes_per_px = (bpp / 8) as usize;
+        let row_stride = (w as usize * bytes_per_px + 3) & !3;
+        let payload_len = row_stride * bh as usize;
+        let file_size = 54 + payload_len;
+        let mut out = vec![0u8; file_size];
+        out[0] = b'B';
+        out[1] = b'M';
+        out[2..6].copy_from_slice(&(file_size as u32).to_le_bytes());
+        out[10..14].copy_from_slice(&54u32.to_le_bytes());
+        out[14..18].copy_from_slice(&40u32.to_le_bytes());
+        out[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+        out[22..26].copy_from_slice(&h.to_le_bytes());
+        out[26..28].copy_from_slice(&1u16.to_le_bytes());
+        out[28..30].copy_from_slice(&bpp.to_le_bytes());
+        let top_down = h < 0;
+        for y in 0..bh as usize {
+            let dst_y = if top_down { y } else { bh as usize - 1 - y };
+            for x in 0..w as usize {
+                let [r, g, b] = rgb_pixels[y * w as usize + x];
+                let off = 54 + dst_y * row_stride + x * bytes_per_px;
+                out[off] = b;
+                out[off + 1] = g;
+                out[off + 2] = r;
+                if bytes_per_px == 4 {
+                    out[off + 3] = 0; // should be forced to 255 on decode
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bmp_frame_decodes_bottom_up_bgr24_with_opaque_alpha() {
+        // 3x2 (odd width tests 4-byte row padding)
+        let pixels = [
+            [10, 20, 30], [40, 50, 60], [70, 80, 90],
+            [11, 22, 33], [44, 55, 66], [77, 88, 99],
+        ];
+        let bmp = make_test_bmp(3, 2, 24, &pixels);
+        let mut cursor = std::io::Cursor::new(bmp);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 3, 2, &mut raw, &mut rgba), Some((3, 2)));
+        assert_eq!(&rgba[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&rgba[12..16], &[11, 22, 33, 255]);
+        assert_eq!(&rgba[20..24], &[77, 88, 99, 255]);
+    }
+
+    #[test]
+    fn bmp_frame_decodes_top_down_and_bgra32() {
+        let pixels = [[200, 100, 50], [1, 2, 3]];
+        let bmp = make_test_bmp(2, -1, 32, &pixels);
+        let mut cursor = std::io::Cursor::new(bmp);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 2, 1, &mut raw, &mut rgba), Some((2, 1)));
+        assert_eq!(rgba, vec![200, 100, 50, 255, 1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn bmp_frame_resyncs_past_dshow_stdout_junk_and_fake_bm() {
+        let pixels = [[12, 34, 56], [78, 90, 123]];
+        let bmp = make_test_bmp(2, 1, 24, &pixels);
+        let mut stream = b"junk\x00BM\x01\x02\x03\x04more_junk".to_vec();
+        stream.extend_from_slice(&bmp);
+        let mut cursor = std::io::Cursor::new(stream);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 2, 1, &mut raw, &mut rgba), Some((2, 1)));
+        assert_eq!(rgba, vec![12, 34, 56, 255, 78, 90, 123, 255]);
+    }
+
+    #[test]
+    fn bmp_frame_reads_multiple_consecutive_frames() {
+        let f1 = make_test_bmp(1, 1, 24, &[[255, 0, 0]]);
+        let f2 = make_test_bmp(1, 1, 24, &[[0, 255, 0]]);
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&f1);
+        stream.extend_from_slice(&f2);
+        let mut cursor = std::io::Cursor::new(stream);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 1, 1, &mut raw, &mut rgba), Some((1, 1)));
+        assert_eq!(rgba, vec![255, 0, 0, 255]);
+        assert_eq!(read_bmp_frame(&mut cursor, 1, 1, &mut raw, &mut rgba), Some((1, 1)));
+        assert_eq!(rgba, vec![0, 255, 0, 255]);
+        assert_eq!(read_bmp_frame(&mut cursor, 1, 1, &mut raw, &mut rgba), None);
     }
 }
