@@ -1,0 +1,9 @@
+2026-12-13T03:25:41.7530000Z Requested labels: windows-latest
+2026-12-13T03:25:41.7530000Z Job defined at: seargentpepper/bramble-office/.github/workflows/build.yml@refs/heads/main
+2026-12-13T03:25:41.7530000Z Waiting for a runner to pick up this job...
+2026-12-13T03:25:41.7510000Z Evaluating windows.if
+2026-12-13T03:25:41.7510000Z Evaluating: (success() && (((github.event_name == 'push') || (github.event_name == 'pull_request') || (inputs.systems == 'all') || (inputs.systems == 'windows'))))
+2026-12-13T03:25:41.7510000Z Expanded: (true && (('workflow_dispatch' == 'push') || ('workflow_dispatch' == 'pull_request') || ('windows' == 'all') || ('windows' == 'windows')))
+2026-12-13T03:25:41.7510000Z Result: true
+2026-12-13T03:25:41.7670000Z Job is waiting for a hosted runner to come online.
+2026-12-13T03:25:41.7680000Z Job is about to start running on the hosted runner: GitHub Actions 1000000115

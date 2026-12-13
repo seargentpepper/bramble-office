@@ -1,0 +1,105 @@
+﻿2026-12-13T03:25:48.7546543Z ##[group]Run actions/checkout@v4
+2026-12-13T03:25:48.7547562Z with:
+2026-12-13T03:25:48.7548005Z   repository: seargentpepper/bramble-office
+2026-12-13T03:25:48.7551940Z   token: ***
+2026-12-13T03:25:48.7552341Z   ssh-strict: true
+2026-12-13T03:25:48.7552748Z   ssh-user: git
+2026-12-13T03:25:48.7553165Z   persist-credentials: true
+2026-12-13T03:25:48.7553609Z   clean: true
+2026-12-13T03:25:48.7554029Z   sparse-checkout-cone-mode: true
+2026-12-13T03:25:48.7554505Z   fetch-depth: 1
+2026-12-13T03:25:48.7554903Z   fetch-tags: false
+2026-12-13T03:25:48.7555314Z   show-progress: true
+2026-12-13T03:25:48.7555738Z   lfs: false
+2026-12-13T03:25:48.7556149Z   submodules: false
+2026-12-13T03:25:48.7556593Z   set-safe-directory: true
+2026-12-13T03:25:48.7557064Z   allow-unsafe-pr-checkout: false
+2026-12-13T03:25:48.7557655Z env:
+2026-12-13T03:25:48.7558031Z   CARGO_TERM_COLOR: always
+2026-12-13T03:25:48.7558475Z ##[endgroup]
+2026-12-13T03:25:48.8571193Z Syncing repository: seargentpepper/bramble-office
+2026-12-13T03:25:48.8572927Z ##[group]Getting Git version info
+2026-12-13T03:25:48.8573557Z Working directory is 'D:\a\bramble-office\bramble-office'
+2026-12-13T03:25:48.9042337Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-12-13T03:25:49.5749393Z git version 2.56.1.windows.2
+2026-12-13T03:25:49.5790068Z ##[endgroup]
+2026-12-13T03:25:49.5805505Z Temporarily overriding HOME='D:\a\_temp\9eb9282a-fcc3-4a88-bb28-d54d94854cab' before making global git config changes
+2026-12-13T03:25:49.5806088Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-13T03:25:49.5813141Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory D:\a\bramble-office\bramble-office
+2026-12-13T03:25:49.6529967Z Deleting the contents of 'D:\a\bramble-office\bramble-office'
+2026-12-13T03:25:49.6534716Z ##[group]Initializing the repository
+2026-12-13T03:25:49.6541185Z [command]"C:\Program Files\Git\bin\git.exe" init D:\a\bramble-office\bramble-office
+2026-12-13T03:25:49.8170428Z Initialized empty Git repository in D:/a/bramble-office/bramble-office/.git/
+2026-12-13T03:25:49.8217253Z [command]"C:\Program Files\Git\bin\git.exe" remote add origin https://github.com/seargentpepper/bramble-office
+2026-12-13T03:25:49.9972573Z ##[endgroup]
+2026-12-13T03:25:49.9973146Z ##[group]Disabling automatic garbage collection
+2026-12-13T03:25:49.9980327Z [command]"C:\Program Files\Git\bin\git.exe" config --local gc.auto 0
+2026-12-13T03:25:50.0265498Z ##[endgroup]
+2026-12-13T03:25:50.0266035Z ##[group]Setting up auth
+2026-12-13T03:25:50.0276895Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-12-13T03:25:50.0566133Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-12-13T03:25:51.9994477Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-13T03:25:52.0280744Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-12-13T03:25:52.4430033Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-13T03:25:52.4693090Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-12-13T03:25:52.9040879Z [command]"C:\Program Files\Git\bin\git.exe" config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+2026-12-13T03:25:52.9323778Z ##[endgroup]
+2026-12-13T03:25:52.9324430Z ##[group]Fetching the repository
+2026-12-13T03:25:52.9333552Z [command]"C:\Program Files\Git\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +bd7cf7fbfdb55334f324d09ee9638da8fcf53c7a:refs/remotes/origin/main
+2026-12-13T03:25:55.4293523Z From https://github.com/seargentpepper/bramble-office
+2026-12-13T03:25:55.4293964Z  * [new ref]         bd7cf7fbfdb55334f324d09ee9638da8fcf53c7a -> origin/main
+2026-12-13T03:25:55.4329721Z ##[endgroup]
+2026-12-13T03:25:55.4330066Z ##[group]Determining the checkout info
+2026-12-13T03:25:55.4331227Z ##[endgroup]
+2026-12-13T03:25:55.4338293Z [command]"C:\Program Files\Git\bin\git.exe" sparse-checkout disable
+2026-12-13T03:25:55.4784660Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+2026-12-13T03:25:55.5051908Z ##[group]Checking out the ref
+2026-12-13T03:25:55.5116841Z [command]"C:\Program Files\Git\bin\git.exe" checkout --progress --force -B main refs/remotes/origin/main
+2026-12-13T03:25:56.8981894Z Updating files:  59% (614/1038)
+2026-12-13T03:25:56.9186303Z Updating files:  60% (623/1038)
+2026-12-13T03:25:56.9208473Z Updating files:  61% (634/1038)
+2026-12-13T03:25:56.9231132Z Updating files:  62% (644/1038)
+2026-12-13T03:25:56.9254192Z Updating files:  63% (654/1038)
+2026-12-13T03:25:56.9271019Z Updating files:  64% (665/1038)
+2026-12-13T03:25:56.9306807Z Updating files:  65% (675/1038)
+2026-12-13T03:25:56.9329385Z Updating files:  66% (686/1038)
+2026-12-13T03:25:56.9378207Z Updating files:  67% (696/1038)
+2026-12-13T03:25:56.9401770Z Updating files:  68% (706/1038)
+2026-12-13T03:25:56.9417024Z Updating files:  69% (717/1038)
+2026-12-13T03:25:56.9432520Z Updating files:  70% (727/1038)
+2026-12-13T03:25:56.9453683Z Updating files:  71% (737/1038)
+2026-12-13T03:25:56.9468344Z Updating files:  72% (748/1038)
+2026-12-13T03:25:56.9493251Z Updating files:  73% (758/1038)
+2026-12-13T03:25:56.9534834Z Updating files:  74% (769/1038)
+2026-12-13T03:25:56.9559409Z Updating files:  75% (779/1038)
+2026-12-13T03:25:56.9565577Z Updating files:  76% (789/1038)
+2026-12-13T03:25:56.9581017Z Updating files:  77% (800/1038)
+2026-12-13T03:25:56.9602319Z Updating files:  78% (810/1038)
+2026-12-13T03:25:56.9621743Z Updating files:  79% (821/1038)
+2026-12-13T03:25:56.9634326Z Updating files:  80% (831/1038)
+2026-12-13T03:25:56.9653330Z Updating files:  81% (841/1038)
+2026-12-13T03:25:56.9668376Z Updating files:  82% (852/1038)
+2026-12-13T03:25:56.9684484Z Updating files:  83% (862/1038)
+2026-12-13T03:25:56.9703770Z Updating files:  84% (872/1038)
+2026-12-13T03:25:56.9720771Z Updating files:  85% (883/1038)
+2026-12-13T03:25:56.9742906Z Updating files:  86% (893/1038)
+2026-12-13T03:25:56.9760285Z Updating files:  87% (904/1038)
+2026-12-13T03:25:56.9774405Z Updating files:  88% (914/1038)
+2026-12-13T03:25:56.9796373Z Updating files:  89% (924/1038)
+2026-12-13T03:25:56.9812734Z Updating files:  90% (935/1038)
+2026-12-13T03:25:56.9824711Z Updating files:  91% (945/1038)
+2026-12-13T03:25:56.9843012Z Updating files:  92% (955/1038)
+2026-12-13T03:25:56.9861309Z Updating files:  93% (966/1038)
+2026-12-13T03:25:56.9876817Z Updating files:  94% (976/1038)
+2026-12-13T03:25:56.9890588Z Updating files:  95% (987/1038)
+2026-12-13T03:25:56.9904626Z Updating files:  96% (997/1038)
+2026-12-13T03:25:56.9920671Z Updating files:  97% (1007/1038)
+2026-12-13T03:25:56.9942704Z Updating files:  98% (1018/1038)
+2026-12-13T03:25:56.9961048Z Updating files:  99% (1028/1038)
+2026-12-13T03:25:56.9961391Z Updating files: 100% (1038/1038)
+2026-12-13T03:25:56.9961603Z Updating files: 100% (1038/1038), done.
+2026-12-13T03:25:57.0075701Z Switched to a new branch 'main'
+2026-12-13T03:25:57.0184151Z branch 'main' set up to track 'origin/main'.
+2026-12-13T03:25:57.0315795Z ##[endgroup]
+2026-12-13T03:25:57.0747393Z [command]"C:\Program Files\Git\bin\git.exe" log -1 --format=%H
+2026-12-13T03:25:57.0990302Z bd7cf7fbfdb55334f324d09ee9638da8fcf53c7a
